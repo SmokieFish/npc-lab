@@ -1,0 +1,31 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# 每局的轨迹和回放页面体积大、可以重新生成；runs.jsonl 和 table.md 要保留
+results/trace_*.json
+results/replay*.html
+results/llm_cache.json
+# Local configuration and generated files
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.keystore
+*.secret
+*_key
+*credentials*.json
+connection.json
+*.db
+*.db-*
+*.sqlite*
+*.log
+__pycache__/
+*.pyc
+.venv*/
+.DS_Store
+.vscode/
+.idea/
+results/thoughts*.json
+results/*.log

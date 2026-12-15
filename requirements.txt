@@ -1,0 +1,2 @@
+# 纯编程的大脑和 LLM 调用只用标准库；numpy 只有 fast_sim.py / bench_scale.py 需要
+numpy>=1.26
