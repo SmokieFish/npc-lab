@@ -1,78 +1,84 @@
-# 网格小镇：NPC 自主行为的三条路线
+# NPC Lab · 六个村民需要问多少次大模型？
 
-6 个村民住在一张 30×15 的网格地图上，要吃饭、喝水、睡觉、聊天，还会碰到突发事件：田被打了农药、集市免费发粮、井坏了。
-同一个世界、同一套规则，换不同的「大脑」来控制 NPC，比较三条路线：
+**多智能体仿真与决策评测**　·　Python 3.10+　·　NumPy　·　Ollama　·　Qwen3.5-4B
 
-| 路线 | 大脑 | 文件 | LLM 用量 |
-|---|---|---|---|
-| 纯编程 | 随机 / 有限状态机 / 效用 AI / 关键词理解通知 | `brains/simple.py` `utility.py` `keyword_rules.py` | 0 |
-| 部分接入 | 效用 AI + LLM 只翻译通知（+ 主动转告） | `brains/hybrid.py` | 每局约 3 次 |
-| 全部接入 | 每个 NPC 每一步都问 LLM | `brains/full_llm.py` | 每局上千次 |
+早上八点，只有两名村民听说东田刚喷了药。其他四人能在吃下那里的粮食之前收到提醒吗？我在同一个网格小镇上实现了七种决策策略，比较消息传播、角色生存和推理成本。
 
-[复现指南](docs/复现指南.md) · [项目讲解](docs/项目讲解与说明.md) · [结果对照](results/table.md) · [Unity 后续原型](https://github.com/SmokieFish/farm-npc-unity)
+**一次测试局有三条通知。** 让模型把每条通知翻译成一份可共享的规则，再由角色主动转告。在五个测试种子上，每局只请求模型 **3 次**，命中缓存 **15 次**，六名角色全部存活。代价是主动找人交谈时，出现了更多无效动作。
 
-## 文件
+[下载离线回放](https://raw.githubusercontent.com/SmokieFish/npc-lab/main/docs/utility-replay.html) · [逐局记录](results/runs.jsonl) · [结果汇总](results/table.md) · [Unity 后续原型](https://github.com/SmokieFish/farm-npc-unity)
 
-```
-world.py          世界规则：地图、时钟、需求、动作结算、事件、指标
-brains/skills.py  底层技能（去最近的田、找人聊天……），供各个大脑复用
-sim.py            跑一局；experiments.py 批量跑；table.py 出表
-fast_sim.py       numpy 向量化版本（第 4 步），bench_scale.py 校验 + 测速
-bench_notice.py   通知理解测试（关键词规则 vs LLM）
-bench_decide.py   全 LLM 大脑的决策小测验（13 题）
-bench_llm.py      LLM 并发吞吐测试
-replay.py         轨迹 → 浏览器回放页面；analyze_trace.py 看每人做了什么
-tests/            不需要 LLM 的回归测试
-scenarios/        dev / test 两个场景（措辞不同），notices.json 是通知理解题库
-docs/             进展报告
-```
+## 先看一局
 
-## 环境
+将上方回放链接另存为 HTML 后用浏览器打开，拖动时间轴查看六个人的路径和动作。回放使用纯效用策略、`test` 场景和种子 0。这个版本不会理解改写后的通知，结束时有 3 人存活。文件内含全部轨迹，无需服务器或模型。
 
-Python 3.10 以上。纯编程的大脑只用标准库；`fast_sim.py` / `bench_scale.py` 需要 numpy：
+在本地直接运行以下命令也能看到同一局的统计。第一条命令运行 12 项回归检查，装有 NumPy 时还会验证向量化路径。
 
-```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt        # Windows 上是 .venv\Scripts\pip
-```
+~~~bash
+python -m pip install -r requirements.txt
+python tests/test_all.py
+python sim.py --brain utility --scenario test --seed 0
+python table.py
+~~~
 
-所有脚本都按项目目录找地图、场景和结果文件，从哪个目录启动都可以；读写文件一律用 UTF-8，Linux / WSL / Windows 通用。
+## 测试结果
 
-LLM 用本地 Ollama（默认 `qwen3.5:4b`）。环境变量：
+以下数据来自 [第 3 版记录](results/runs.jsonl) 的 `test` 场景。每局模拟两天，共 288 步。除种子数外均为每局平均值。测试场景改写了通知措辞，和用于调试的 [开发场景](scenarios/dev.json) 分开统计。
 
-| 变量 | 作用 |
-|---|---|
-| `OLLAMA_URL` | Ollama 地址，默认 `http://localhost:11434`，可指向另开的并行实例 |
-| `NPC_LLM_CACHE` | 可选，磁盘缓存文件路径。设置后相同请求跨进程复用，重跑不再真的调用（命中记在 `disk_hits`，不算进 `calls`） |
+| 策略 | 种子数 | 存活人数 / 6 | 食用受污染粮食次数 | 领到粮食的人数 | 模型调用 | 无效动作 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 随机动作 | 5 | 0 | 0 | 3.8 | 0 | 15.6 |
+| 有限状态机 | 5 | 0 | 18 | 0 | 0 | 0 |
+| 效用决策 | 5 | 3.2 | 14.2 | 0 | 0 | 1.8 |
+| 关键词规则 | 5 | 3.2 | 14.2 | 0 | 0 | 1.8 |
+| 模型解析通知 | 5 | 6 | 1.6 | 3.2 | 3 | 2 |
+| **模型解析 + 主动转告** | **5** | **6** | **0** | **6** | **3** | **6.8** |
+| 模型选择动作，途中持续走向目标 | 2 | 4.5 | 1 | 2.5 | 610.5 | 2.5 |
 
-## 常用命令
+有两点影响结果解读。
 
-```bash
-python tests/test_all.py                                   # 回归测试（或 python -m pytest tests）
-python sim.py --brain utility --scenario dev --show 36     # 跑一局，每 6 小时打印一次地图
-python experiments.py --brains random fsm utility keyword hybrid spread --seeds 0 1 2 3 4
-python experiments.py --brains full+think+commit --seeds 0 1
-python table.py                                            # 汇总最新版本的结果；--rev 1 看旧版本，--rev all 全部
-python bench_scale.py                                      # 向量化校验 + 测速；--check 只校验
-python bench_notice.py qwen3.5:4b
-python bench_decide.py qwen3.5:4b --configs described+think
-python replay.py results/trace_spread_qwen3.5-4b_test_0.json results/replay.html
-```
+- **传得快很重要。** 两种混合策略都能让六人存活，模型调用量也相同。加入主动转告后，受污染粮食的食用次数从 1.6 降到了 0，及时领粮的人数从 3.2 升到了 6。下一步值得拆分无效动作，判断哪些社交尝试没有完成。
+- **样本和指标都有边界。** 逐次决策的模型组只跑了两个测试种子，调用量分别为 610 和 611。随机组很早就全员死亡，因此它的零误食并不表示安全。完整统计同时给出人均存活时间占比，以及死亡后按零计入的需求均值。
 
-`experiments.py` 每跑一局会写 `results/trace_*.json`（回放用），全 LLM 大脑另写 `results/thoughts_*.json`。
+## 我怎么拆分决策
 
-## 结果的版本（rev）
+| 环节 | 关键选择 | 代码 |
+| --- | --- | --- |
+| 世界与角色 | 环境统一推进时钟、发出事件、结算移动和资源，策略只提交动作 | [world.py](world.py) · [sim.py](sim.py) |
+| 通知解析 | 用 JSON Schema 限定地点、时段和回避规则。提示词使用发布时间，让不同角色复用同一请求 | [hybrid.py](brains/hybrid.py) · [llm.py](llm.py) |
+| 行动选择 | 结合饥饿、口渴、休息与社交需求打分，用 BFS 导航。成功交谈后才标记对方已收到消息 | [utility.py](brains/utility.py) · [skills.py](brains/skills.py) |
+| 逐次模型决策 | 从合法动作中选择，选定目的地后继续行走，避免每步重复规划同一段路 | [full_llm.py](brains/full_llm.py) |
+| 故障定位 | 保存每一步的状态与动作，按角色分析，再把边界条件写成测试 | [replay.py](replay.py) · [analyze_trace.py](analyze_trace.py) · [测试](tests/test_all.py) |
 
-`results/runs.jsonl` 里每条结果带一个 `rev`。`experiments.py` 只跳过**同一 rev** 下跑过的配置。
-改了会影响结果的代码（世界规则、大脑、提示词）之后，把 `experiments.py` 里的 `REV` 加 1 再跑，新旧结果不会混在一起。
+## 规模实验
 
-| rev | 内容 |
-|---|---|
-| 1 | 最初版本（旧记录没有 rev 字段，按 1 处理；其中 `full+think+commit(v2)` 是中间一版提示词） |
-| 3 | 只改了全 LLM 大脑的提示词：`drop` 的说明加上「只扔通知点名的那块地的粮」。rev 2 里 4B 模型收到西田有毒的通知后会把东田、市场的好粮也扔掉。其他大脑的结果和 rev 2 相同 |
-| 2 | 新增 `drop:地点` 动作；知道某地有问题后不再吃那里的粮；`avoid` 对水井也生效；主动转告以「真的聊成」为准；领到粮就离开市场；每场发粮活动各领一次；指标新增 `alive_pct`、`need_all` |
+在**关闭事件和社交的基础仿真**中，我把逐角色对象改成按属性连续存放的数组，批量计算效用和移动方向。资源竞争仍按角色编号结算，防止同时收走超过库存的粮食。
 
-## 指标怎么读
+| 角色数 | 对象版，毫秒/步 | NumPy 版，毫秒/步 | 加速倍数 |
+| ---: | ---: | ---: | ---: |
+| 6 | 0.03 | 0.18 | 0.2× |
+| 600 | 4.76 | 0.36 | 13.2× |
+| 6,000 | 49.93 | 1.85 | 27.0× |
+| 60,000 | 587.43 | 19.49 | 30.1× |
 
-`need_avg`、`crit_pct` 只统计**活着的时刻**，全员早死的大脑这两项会虚高（随机大脑全灭，`need_avg` 仍有 55）。
-要和 `alive_pct`（人均存活时间占比）、`need_all`（需求均值，死后按 0 计）一起看。
+小规模下数组操作有固定成本。上表为[一次基准记录](results/bench_scale.txt)，不包含模型推理。一致性校验在 **60 和 600 个角色**下分别运行 288 步，逐步核对位置、饱腹、水分、体力、血量、粮食和存活标记。6 万角色只做了性能测量。
+
+~~~bash
+python bench_scale.py --check
+python bench_scale.py
+~~~
+
+## 复现模型实验
+
+先启动本机 Ollama。模型地址可通过 `OLLAMA_URL` 修改。以下命令建议在独立副本中执行，`--force` 会追加运行记录，方便生成新的轨迹。默认情况下程序会跳过已存在的同版本配置。
+
+~~~bash
+ollama pull qwen3.5:4b
+python experiments.py --brains hybrid spread --scenarios test --seeds 0 1 2 3 4 --force
+python replay.py results/trace_spread_qwen3.5-4b_test_0.json results/spread.html
+python table.py
+~~~
+
+如果只想看通知理解，运行 `python bench_notice.py qwen3.5:4b`。完整模型策略可用 `--brains full+think+commit` 单独测试，每局会产生数百次本地推理。切换模型或修改规则后，应把新记录和原基准分开。
+
+[完整复现指南](docs/复现指南.md) · [项目讲解](docs/项目讲解与说明.md) · [本地并发压测](bench_llm.py) · [向量化实现](fast_sim.py)
